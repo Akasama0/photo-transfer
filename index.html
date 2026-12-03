@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<meta name="pairing-required" content="yes">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SNN Digit Lab</title>
 <style>
@@ -227,7 +228,7 @@ async function uploadPhoto(photo) {
     buttons.forEach(control => control.disabled = false);
   }
 }
-if (!pairKey) {
+if (!pairKey && document.querySelector('meta[name="pairing-required"]').content === 'yes') {
   buttons.forEach(control => control.disabled = true);
   statusMessage.textContent = 'Open the full URL printed on your computer, including the part after #.';
 }

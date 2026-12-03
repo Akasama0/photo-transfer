@@ -5,6 +5,7 @@ import binascii
 import hmac
 import io
 import json
+import os
 import secrets
 import socket
 import sys
@@ -60,7 +61,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if urlsplit(self.path).path == "/":
-            self.send_data(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
+            page = (ROOT / "index.html").read_bytes()
+            if self.server.key is None:
+                page = page.replace(b'name="pairing-required" content="yes"',
+                                    b'name="pairing-required" content="no"', 1)
+            self.send_data(200, page, "text/html; charset=utf-8")
         else:
             self.send_json(404, {"error": "Page not found."})
 
@@ -69,7 +74,9 @@ class Handler(BaseHTTPRequestHandler):
         if route.path != "/classify":
             self.send_json(404, {"error": "Page not found."})
             return
-        if not hmac.compare_digest(self.headers.get("X-Digit-Key", "").encode(), self.server.key.encode()):
+        if self.server.key is not None and not hmac.compare_digest(
+            self.headers.get("X-Digit-Key", "").encode(), self.server.key.encode()
+        ):
             self.send_json(403, {"error": "Open the full phone URL printed on the computer."})
             return
         try:
@@ -169,25 +176,29 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
-        server.key = secrets.token_urlsafe(18)
+        public_url = os.environ.get("RENDER_EXTERNAL_URL")
+        server.key = None if public_url else secrets.token_urlsafe(18)
         server.model = read_weights(ROOT / "digit_weights_10.json")
         server.output = args.output.resolve()
-        hosts = ["127.0.0.1"] if args.host == "0.0.0.0" else [args.host]
-        if args.host == "0.0.0.0":
-            try:
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
-                    route.connect(("192.0.2.1", 80))
-                    address = route.getsockname()[0]
-                if address not in hosts:
-                    hosts.append(address)
-            except OSError:
-                pass
-        for index, host in enumerate(hosts):
-            note = "This is for computer" if index == 0 else "this url is for your phone"
-            url = f"http://{host}:{server.server_port}/#{server.key}"
-            print(f"Open {url}  ({note})", flush=True)
-            if index > 0:
-                print_phone_qr(url)
+        if public_url:
+            print(f"Open {public_url} on your phone.", flush=True)
+        else:
+            hosts = ["127.0.0.1"] if args.host == "0.0.0.0" else [args.host]
+            if args.host == "0.0.0.0":
+                try:
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+                        route.connect(("192.0.2.1", 80))
+                        address = route.getsockname()[0]
+                    if address not in hosts:
+                        hosts.append(address)
+                except OSError:
+                    pass
+            for index, host in enumerate(hosts):
+                note = "This is for computer" if index == 0 else "this url is for your phone"
+                url = f"http://{host}:{server.server_port}/#{server.key}"
+                print(f"Open {url}  ({note})", flush=True)
+                if index > 0:
+                    print_phone_qr(url)
         print(f"Saving photos to {server.output}", flush=True)
         try:
             server.serve_forever()
