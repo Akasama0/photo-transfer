@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SNN Digit Lab</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#0e1726;color:#eaf2fc;font:16px/1.5 system-ui,sans-serif} main{max-width:920px;margin:auto;padding:clamp(20px,5vw,52px)} header{border-bottom:1px solid #344458;margin-bottom:24px;padding-bottom:20px} h1,h2,p{margin:0} h1{font-size:clamp(2.2rem,7vw,4rem);letter-spacing:-.065em;line-height:1.05;margin-bottom:10px} h2{font-size:1.15rem;margin-bottom:12px} p{color:#b3c4d9} .layout{display:grid;grid-template-columns:1fr 1fr;gap:16px} section{min-width:0;background:#172437;border:1px solid #344458;border-radius:16px;padding:20px} label{display:block;margin-top:14px} select,button{font:inherit} select{width:100%;border:1px solid #62758c;background:#101b2b;color:#eef6ff;border-radius:8px;padding:10px;margin-top:6px} button{width:100%;min-height:48px;margin-top:12px;border-radius:9px;border:1px solid #62758c;background:#21334a;color:#eff7ff;font-weight:650} button.primary{background:#79eed2;color:#102722;border-color:#79eed2} button:disabled{opacity:.5} button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #f8ca79;outline-offset:3px} #status{margin-top:14px;overflow-wrap:anywhere} .reading{display:grid;grid-template-columns:1fr 104px;gap:16px;align-items:start;margin-top:14px} #digit{font-size:3rem;line-height:1;color:#79eed2;font-weight:750} img{width:104px;aspect-ratio:1;image-rendering:pixelated;border:1px solid #62758c;border-radius:5px} .caption{font-size:.875rem;text-align:center} dl{display:grid;grid-template-columns:1fr auto;gap:6px;margin:12px 0} dd{margin:0;font-variant-numeric:tabular-nums} .note{margin-top:12px} @media(max-width:620px){.layout{grid-template-columns:1fr}}
+.framing{position:relative;width:100%;max-width:360px;margin-top:12px}
+.framing video,.framing img{display:block;width:100%;height:auto;border:0;border-radius:0;aspect-ratio:auto;image-rendering:auto}
+.framing video{aspect-ratio:1;object-fit:cover;background:#101b2b}
+.square-guide{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);aspect-ratio:1;border:2px solid white;box-shadow:0 0 0 1px #000;pointer-events:none}
+#live-camera .square-guide{inset:0;transform:none}
+</style>
+<main>
+<header><h1>SNN Digit Lab</h1><p>Photograph a handwritten digit from 0 to 9 to run your computer’s all-LIF classifier.</p></header>
+<div class="layout">
+<section><h2>Capture</h2><p>Use a single digit on plain paper. Fill the frame and avoid shadows.</p>
+<label for="expected">Expected digit</label>
+<select id="expected"><option value="">Unknown</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select>
+<label><input type="checkbox" id="light"> Light ink on dark paper</label>
+<label for="sharpening">8 × 8 sharpening</label>
+<select id="sharpening"><option value="off">Off</option><option value="mild" selected>Mild</option><option value="strong">Strong</option></select>
+<input id="camera" type="file" accept="image/*" capture="environment" hidden>
+<input id="gallery" type="file" accept="image/*" hidden>
+<button class="primary" type="button" id="take">Take a photo</button>
+<button type="button" id="native-camera" hidden>Open camera picker</button>
+<button type="button" id="choose">Choose a photo</button>
+<div id="live-camera" hidden>
+<div class="framing"><video id="camera-video" autoplay muted playsinline></video><div class="square-guide" aria-hidden="true"></div></div>
+<button class="primary" type="button" id="capture-photo">Capture square</button>
+<button type="button" id="close-camera">Close camera</button>
+</div>
+<div id="camera-frame" hidden>
+<div class="framing"><img id="camera-preview" alt="Camera photo with a square crop outline"><div id="crop-guide" class="square-guide" aria-hidden="true"></div></div>
+<button class="primary" type="button" id="use-photo">Use square photo</button>
+</div>
+<p id="status" role="status">Center the digit when taking a photo.</p>
+</section>
+<section aria-live="polite"><h2>Classification</h2><p id="empty">Your prediction and 8 × 8 input will appear here.</p>
+<div id="result" hidden>
+<div class="reading"><div><p>Predicted digit</p><div id="digit"></div></div><div><img id="preview" alt="Grayscale grid of the classifier input"><p class="caption">8 × 8 input</p></div></div>
+<div id="raw-grid" class="note" hidden><img id="raw-preview" alt="8 by 8 input before sharpening"><p>Before sharpening</p></div>
+<dl id="spike-counts"></dl>
+<p id="verification"></p><p class="note" id="tie" hidden>Several digits share the highest spike count. The lowest of those digits wins.</p>
+</div></section></div>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const pairKey = location.hash.slice(1);
+const statusMessage = byId('status');
+const buttons = ['take', 'choose', 'use-photo', 'capture-photo', 'native-camera'].map(byId);
+const result = byId('result');
+const frame = byId('camera-frame');
+const cameraPreview = byId('camera-preview');
+const liveCamera = byId('live-camera');
+const video = byId('camera-video');
+let squarePhoto;
+
+function closeCamera() {
+  video.srcObject?.getTracks().forEach(track => track.stop());
+  video.srcObject = null;
+  liveCamera.hidden = true;
+}
+
+byId('close-camera').onclick = closeCamera;
+window.addEventListener('pagehide', closeCamera);
+
+function clearCameraFrame() {
+  if (cameraPreview.hasAttribute('src')) {
+    URL.revokeObjectURL(cameraPreview.src);
+    cameraPreview.removeAttribute('src');
+  }
+  frame.hidden = true;
+  squarePhoto = undefined;
+}
+
+async function makeSquarePhoto(image, width, height) {
+  const side = Math.min(width, height);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = Math.min(side, 1600);
+  canvas.getContext('2d').drawImage(
+    image, (width - side) / 2, (height - side) / 2,
+    side, side, 0, 0, canvas.width, canvas.height
+  );
+  const cropped = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+  if (!cropped) throw new Error('Could not crop the photo. Try taking it again.');
+  return cropped;
+}
+
+async function cropCameraPhoto(photo) {
+  const source = URL.createObjectURL(photo);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error('Could not open the camera photo. Try taking it again.'));
+      image.src = source;
+    });
+    showCameraFrame(await makeSquarePhoto(image, image.naturalWidth, image.naturalHeight),
+      photo, image.naturalWidth, image.naturalHeight);
+  } finally {
+    URL.revokeObjectURL(source);
+  }
+}
+
+function showCameraFrame(crop, preview, width, height) {
+  squarePhoto = crop;
+  byId('crop-guide').style.width = (100 * Math.min(width, height) / width) + '%';
+  cameraPreview.src = URL.createObjectURL(preview);
+  frame.hidden = false;
+  statusMessage.textContent = 'Use the area inside the square or take another photo.';
+}
+
+byId('take').onclick = async () => {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    byId('camera').click();
+    return;
+  }
+  buttons.forEach(control => control.disabled = true);
+  closeCamera();
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({
+      video: {facingMode: {ideal: 'environment'}}, audio: false
+    });
+    clearCameraFrame();
+    byId('native-camera').hidden = true;
+    liveCamera.hidden = false;
+    statusMessage.textContent = 'Center the digit inside the square.';
+  } catch {
+    statusMessage.textContent = 'Live camera unavailable. Use the camera picker below.';
+    byId('native-camera').hidden = false;
+  } finally {
+    buttons.forEach(control => control.disabled = false);
+  }
+};
+
+byId('capture-photo').onclick = async () => {
+  if (!video.videoWidth) return;
+  buttons.forEach(control => control.disabled = true);
+  try {
+    const crop = await makeSquarePhoto(video, video.videoWidth, video.videoHeight);
+    clearCameraFrame();
+    showCameraFrame(crop, crop, 1, 1);
+  } catch (error) {
+    statusMessage.textContent = error.message;
+  } finally {
+    closeCamera();
+    buttons.forEach(control => control.disabled = false);
+  }
+};
+
+byId('native-camera').onclick = () => {
+  closeCamera();
+  byId('camera').click();
+};
+byId('choose').onclick = () => {
+  closeCamera();
+  byId('gallery').click();
+};
+
+for (const input of ['camera', 'gallery']) {
+  byId(input).onchange = async event => {
+    const photo = event.target.files[0];
+    event.target.value = '';
+    if (!photo) return;
+    clearCameraFrame();
+    if (input === 'gallery') {
+      await uploadPhoto(photo);
+      return;
+    }
+    buttons.forEach(control => control.disabled = true);
+    statusMessage.textContent = 'Preparing square preview…';
+    try {
+      await cropCameraPhoto(photo);
+    } catch (error) {
+      statusMessage.textContent = error.message;
+    } finally {
+      buttons.forEach(control => control.disabled = false);
+    }
+  };
+}
+
+byId('use-photo').onclick = () => {
+  const photo = squarePhoto;
+  clearCameraFrame();
+  if (photo) uploadPhoto(photo);
+};
+
+async function uploadPhoto(photo) {
+  result.hidden = true;
+  byId('empty').hidden = false;
+  buttons.forEach(control => control.disabled = true);
+  statusMessage.textContent = 'Sending to your computer…';
+  try {
+    const query = new URLSearchParams({
+      expected: byId('expected').value,
+      light: byId('light').checked ? '1' : '0',
+      sharpening: byId('sharpening').value
+    });
+    const response = await fetch('/classify?' + query, {
+      method: 'POST', headers: {'X-Digit-Key': pairKey}, body: photo
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    byId('digit').textContent = data.prediction;
+    const rows = data.spikes.flatMap((count, digit) => {
+      const label = document.createElement('dt');
+      label.textContent = 'Digit ' + digit + ' spikes';
+      const value = document.createElement('dd');
+      value.textContent = count;
+      return [label, value];
+    });
+    byId('spike-counts').replaceChildren(...rows);
+    byId('preview').src = data.preview;
+    byId('raw-preview').src = data.raw_preview;
+    byId('raw-grid').hidden = data.sharpening === 'off';
+    byId('tie').hidden = !data.tie;
+    byId('verification').textContent = data.expected === null ? '' :
+      'Expected ' + data.expected + ' · ' + (data.match ? 'Match' : 'Mismatch');
+    byId('empty').hidden = true;
+    result.hidden = false;
+    statusMessage.textContent = 'Photo and result saved on your computer.';
+  } catch (error) {
+    statusMessage.textContent = error.message === 'Failed to fetch' ?
+      'Could not reach your computer. Check Wi-Fi and keep the server running.' : error.message;
+  } finally {
+    buttons.forEach(control => control.disabled = false);
+  }
+}
+if (!pairKey) {
+  buttons.forEach(control => control.disabled = true);
+  statusMessage.textContent = 'Open the full URL printed on your computer, including the part after #.';
+}
+</script>
+</html>
