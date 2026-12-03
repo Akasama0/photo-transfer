@@ -33,7 +33,7 @@
 </div>
 <div id="camera-frame" hidden>
 <div class="framing"><img id="camera-preview" alt="Camera photo with a square crop outline"><div id="crop-guide" class="square-guide" aria-hidden="true"></div></div>
-<button class="primary" type="button" id="use-photo">Use square photo</button>
+<button class="primary" type="button" id="use-photo">Classify this photo</button>
 </div>
 <p id="status" role="status">Center the digit when taking a photo.</p>
 </section>
@@ -106,10 +106,13 @@ async function cropCameraPhoto(photo) {
 
 function showCameraFrame(crop, preview, width, height) {
   squarePhoto = crop;
+  result.hidden = true;
+  byId('empty').hidden = false;
+  byId('empty').textContent = 'New photo ready. Tap Classify this photo.';
   byId('crop-guide').style.width = (100 * Math.min(width, height) / width) + '%';
   cameraPreview.src = URL.createObjectURL(preview);
   frame.hidden = false;
-  statusMessage.textContent = 'Use the area inside the square or take another photo.';
+  statusMessage.textContent = 'Check the square crop, then tap Classify this photo.';
 }
 
 byId('take').onclick = async () => {
@@ -191,7 +194,8 @@ async function uploadPhoto(photo) {
   result.hidden = true;
   byId('empty').hidden = false;
   buttons.forEach(control => control.disabled = true);
-  statusMessage.textContent = 'Sending to your computer…';
+  byId('empty').textContent = 'Classifying the new photo…';
+  statusMessage.textContent = 'Uploading photo…';
   try {
     const query = new URLSearchParams({
       expected: byId('expected').value,
@@ -220,8 +224,9 @@ async function uploadPhoto(photo) {
       'Expected ' + data.expected + ' · ' + (data.match ? 'Match' : 'Mismatch');
     byId('empty').hidden = true;
     result.hidden = false;
-    statusMessage.textContent = 'Photo and result saved on your computer.';
+    statusMessage.textContent = 'New photo classified.';
   } catch (error) {
+    byId('empty').textContent = 'No result for this photo.';
     statusMessage.textContent = error.message === 'Failed to fetch' ?
       'Could not reach your computer. Check Wi-Fi and keep the server running.' : error.message;
   } finally {
