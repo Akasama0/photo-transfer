@@ -18,8 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
-from test_new_images import prepare_image, read_weights
-from train import encode_input_spikes, spike_counts
+from digit_model import DEFAULT_MODEL, center_digit, predict_counts, read_model
 
 ROOT = Path(__file__).resolve().parent
 LIMIT = 20 * 1024 * 1024
@@ -32,7 +31,7 @@ SHARPENING = {"off": 0.0, "mild": 0.25, "strong": 0.5}
 def sharpen_pixels(pixels, strength):
     if strength == 0:
         return pixels
-    grid = pixels.reshape(8, 8).astype(np.float32)
+    grid = pixels.reshape(28, 28).astype(np.float32)
     padded = np.pad(grid, 1, mode="edge")
     neighbors = (padded[:-2, 1:-1] + padded[2:, 1:-1]
                  + padded[1:-1, :-2] + padded[1:-1, 2:]) / 4
@@ -104,13 +103,14 @@ class Handler(BaseHTTPRequestHandler):
                 image_format = source.format.lower()
                 if source.width * source.height > Image.MAX_IMAGE_PIXELS:
                     raise ValueError("Choose a photo under 30 megapixels.")
-            canvas, raw_pixels = prepare_image(io.BytesIO(photo), query.get("light") == ["1"])
+            canvas = center_digit(io.BytesIO(photo), query.get("light") == ["1"])
+            raw_pixels = np.asarray(canvas, dtype=np.int32).ravel()
         except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, binascii.Error):
             self.send_json(422, {"error": "Use a clear JPEG, PNG, or WebP photo under 30 megapixels with a visible digit. For HEIC, try the phone camera in the page or choose JPEG."})
             return
 
         pixels = sharpen_pixels(raw_pixels, SHARPENING[sharpening])
-        counts = spike_counts(encode_input_spikes(pixels[None, :]), *self.server.model)[0]
+        counts = predict_counts(pixels[None, :], *self.server.model)[0]
         prediction = int(counts.argmax())
         result = {
             "id": uuid.uuid4().hex,
@@ -121,27 +121,27 @@ class Handler(BaseHTTPRequestHandler):
             "match": prediction == int(expected) if expected else None,
             "pixels": pixels.tolist(),
             "sharpening": sharpening,
+            "input_width": canvas.width,
+            "input_height": canvas.height,
         }
-        raw = Image.fromarray(raw_pixels.astype("uint8").reshape(8, 8))
-        small = Image.fromarray(pixels.astype("uint8").reshape(8, 8))
+        classifier_input = Image.fromarray(pixels.astype(np.uint8).reshape(28, 28))
         try:
             with tempfile.TemporaryDirectory(dir=self.server.output) as directory:
                 capture = Path(directory) / result["id"]
                 capture.mkdir()
                 (capture / f"original.{image_format}").write_bytes(photo)
-                canvas.save(capture / "input_28x28.png")
-                raw.save(capture / "input_8x8_raw.png")
-                small.save(capture / "input_8x8.png")
+                canvas.save(capture / "input_28x28_raw.png")
+                classifier_input.save(capture / "input_28x28.png")
                 (capture / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-                (capture / "rtl_vectors.txt").write_text(
+                (capture / "verification_vector.txt").write_text(
                     " ".join(map(str, [*pixels, *counts, prediction])) + "\n", encoding="ascii"
                 )
                 capture.rename(self.server.output / result["id"])
         except OSError:
             self.send_json(500, {"error": "The computer could not save the capture. Check the output folder."})
             return
-        result["preview"] = preview_url(small)
-        result["raw_preview"] = preview_url(raw)
+        result["preview"] = preview_url(classifier_input)
+        result["raw_preview"] = preview_url(canvas)
         self.send_json(200, result)
 
 
@@ -170,15 +170,20 @@ def print_phone_qr(url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--host", default="0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
+    parser.add_argument("--port", type=int, default=os.environ.get("PORT", 8765))
     parser.add_argument("--output", type=Path, default=ROOT / "captures")
+    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     args = parser.parse_args()
+    try:
+        model, _ = read_model(args.model)
+    except (OSError, ValueError, KeyError) as exc:
+        parser.error(f"Could not load model: {exc}")
     args.output.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         public_url = os.environ.get("RENDER_EXTERNAL_URL")
         server.key = None if public_url else secrets.token_urlsafe(18)
-        server.model = read_weights(ROOT / "digit_weights_10.json")
+        server.model = model
         server.output = args.output.resolve()
         if public_url:
             print(f"Open {public_url} on your phone.", flush=True)

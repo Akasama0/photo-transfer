@@ -19,7 +19,7 @@
 <label for="expected">Expected digit</label>
 <select id="expected"><option value="">Unknown</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select>
 <label><input type="checkbox" id="light"> Light ink on dark paper</label>
-<label for="sharpening">8 × 8 sharpening</label>
+<label for="sharpening">28 × 28 sharpening</label>
 <select id="sharpening"><option value="off">Off</option><option value="mild" selected>Mild</option><option value="strong">Strong</option></select>
 <input id="camera" type="file" accept="image/*" capture="environment" hidden>
 <input id="gallery" type="file" accept="image/*" hidden>
@@ -37,10 +37,10 @@
 </div>
 <p id="status" role="status">Center the digit when taking a photo.</p>
 </section>
-<section aria-live="polite"><h2>Classification</h2><p id="empty">Your prediction and 8 × 8 input will appear here.</p>
+<section aria-live="polite"><h2>Classification</h2><p id="empty">Your prediction and 28 × 28 input will appear here.</p>
 <div id="result" hidden>
-<div class="reading"><div><p>Predicted digit</p><div id="digit"></div></div><div><img id="preview" alt="Grayscale grid of the classifier input"><p class="caption">8 × 8 input</p></div></div>
-<div id="raw-grid" class="note" hidden><img id="raw-preview" alt="8 by 8 input before sharpening"><p>Before sharpening</p></div>
+<div class="reading"><div><p>Predicted digit</p><div id="digit"></div></div><div><img id="preview" alt="Grayscale grid of the classifier input"><p class="caption">28 × 28 input</p></div></div>
+<div id="raw-grid" class="note" hidden><img id="raw-preview" alt="28 by 28 input before sharpening"><p>Before sharpening</p></div>
 <dl id="spike-counts"></dl>
 <p id="verification"></p><p class="note" id="tie" hidden>Several digits share the highest spike count. The lowest of those digits wins.</p>
 </div></section></div>
