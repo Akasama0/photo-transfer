@@ -11,13 +11,23 @@
 .framing video{aspect-ratio:1;object-fit:cover;background:#101b2b}
 .square-guide{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);aspect-ratio:1;border:2px solid white;box-shadow:0 0 0 1px #000;pointer-events:none}
 #live-camera .square-guide{inset:0;transform:none}
+#digit-pad{display:block;width:100%;max-width:280px;height:auto;aspect-ratio:1;margin:14px auto 0;border-radius:8px;outline:1px solid #62758c;background:#000;image-rendering:pixelated;touch-action:none;cursor:crosshair}
+.draw-actions{display:grid;grid-template-columns:1fr 2fr;gap:8px}
+details{margin-top:16px} summary{cursor:pointer;font-weight:650}
 </style>
 <main>
-<header><h1>SNN Digit Lab</h1><p>Photograph a handwritten digit from 0 to 9 to run your computer’s all-LIF classifier.</p></header>
+<header><h1>SNN Digit Lab</h1><p>Draw or photograph a handwritten digit to classify it with the all-LIF model.</p></header>
 <div class="layout">
-<section><h2>Capture</h2><p>Use a single digit on plain paper. Fill the frame and avoid shadows.</p>
+<section><h2>Draw a digit</h2><p>Write one digit from 0 to 9 with your finger, stylus, or mouse.</p>
+<canvas id="digit-pad" width="28" height="28" aria-label="28 by 28 drawing area"></canvas>
+<div class="draw-actions">
+<button type="button" id="clear-drawing">Clear</button>
+<button class="primary" type="button" id="classify-drawing">Classify drawing</button>
+</div>
 <label for="expected">Expected digit</label>
 <select id="expected"><option value="">Unknown</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select>
+<details><summary>Use a photo</summary>
+<p>Use a single digit on plain paper. Fill the frame and avoid shadows.</p>
 <label><input type="checkbox" id="light"> Light ink on dark paper</label>
 <label for="sharpening">28 × 28 sharpening</label>
 <select id="sharpening"><option value="off">Off</option><option value="mild" selected>Mild</option><option value="strong">Strong</option></select>
@@ -35,7 +45,8 @@
 <div class="framing"><img id="camera-preview" alt="Camera photo with a square crop outline"><div id="crop-guide" class="square-guide" aria-hidden="true"></div></div>
 <button class="primary" type="button" id="use-photo">Classify this photo</button>
 </div>
-<p id="status" role="status">Center the digit when taking a photo.</p>
+</details>
+<p id="status" role="status"></p>
 </section>
 <section aria-live="polite"><h2>Classification</h2><p id="empty">Your prediction and 28 × 28 input will appear here.</p>
 <div id="result" hidden>
@@ -49,13 +60,84 @@
 const byId = id => document.getElementById(id);
 const pairKey = location.hash.slice(1);
 const statusMessage = byId('status');
-const buttons = ['take', 'choose', 'use-photo', 'capture-photo', 'native-camera'].map(byId);
+const buttons = ['take', 'choose', 'use-photo', 'capture-photo', 'native-camera', 'classify-drawing'].map(byId);
 const result = byId('result');
 const frame = byId('camera-frame');
 const cameraPreview = byId('camera-preview');
 const liveCamera = byId('live-camera');
 const video = byId('camera-video');
 let squarePhoto;
+
+const pad = byId('digit-pad');
+const ink = pad.getContext('2d');
+let activePointer = null;
+let lastPoint;
+let hasDrawing = false;
+
+function clearDrawing() {
+  ink.fillStyle = '#000';
+  ink.fillRect(0, 0, pad.width, pad.height);
+  hasDrawing = false;
+}
+
+function padPoint(event) {
+  const bounds = pad.getBoundingClientRect();
+  return [
+    (event.clientX - bounds.left) * pad.width / bounds.width,
+    (event.clientY - bounds.top) * pad.height / bounds.height
+  ];
+}
+
+function paint(point) {
+  ink.strokeStyle = ink.fillStyle = '#fff';
+  ink.lineWidth = 2.5;
+  ink.lineCap = 'round';
+  ink.beginPath();
+  if (lastPoint) {
+    ink.moveTo(...lastPoint);
+    ink.lineTo(...point);
+    ink.stroke();
+  } else {
+    ink.arc(...point, ink.lineWidth / 2, 0, Math.PI * 2);
+    ink.fill();
+  }
+  lastPoint = point;
+  hasDrawing = true;
+}
+
+clearDrawing();
+byId('clear-drawing').onclick = clearDrawing;
+pad.addEventListener('pointerdown', event => {
+  if (activePointer !== null || event.button !== 0) return;
+  activePointer = event.pointerId;
+  pad.setPointerCapture(activePointer);
+  lastPoint = undefined;
+  paint(padPoint(event));
+});
+pad.addEventListener('pointermove', event => {
+  if (event.pointerId === activePointer) paint(padPoint(event));
+});
+for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  pad.addEventListener(name, event => {
+    if (event.pointerId === activePointer) activePointer = null;
+  });
+}
+byId('classify-drawing').onclick = () => {
+  if (!hasDrawing) {
+    statusMessage.textContent = 'Draw a digit before classifying.';
+    return;
+  }
+  buttons.forEach(control => control.disabled = true);
+  pad.toBlob(blob => {
+    if (blob) {
+      uploadPhoto(blob, true);
+    } else {
+      buttons.forEach(control => control.disabled = false);
+      statusMessage.textContent = 'Could not read the drawing.';
+    }
+  }, 'image/png');
+};
+
 
 function closeCamera() {
   video.srcObject?.getTracks().forEach(track => track.stop());
@@ -190,17 +272,18 @@ byId('use-photo').onclick = () => {
   if (photo) uploadPhoto(photo);
 };
 
-async function uploadPhoto(photo) {
+async function uploadPhoto(photo, isDrawing = false) {
+  const source = isDrawing ? 'drawing' : 'photo';
   result.hidden = true;
   byId('empty').hidden = false;
   buttons.forEach(control => control.disabled = true);
-  byId('empty').textContent = 'Classifying the new photo…';
-  statusMessage.textContent = 'Uploading photo…';
+  byId('empty').textContent = 'Classifying ' + source + '…';
+  statusMessage.textContent = 'Uploading ' + source + '…';
   try {
     const query = new URLSearchParams({
       expected: byId('expected').value,
-      light: byId('light').checked ? '1' : '0',
-      sharpening: byId('sharpening').value
+      light: isDrawing || byId('light').checked ? '1' : '0',
+      sharpening: isDrawing ? 'off' : byId('sharpening').value
     });
     const response = await fetch('/classify?' + query, {
       method: 'POST', headers: {'X-Digit-Key': pairKey}, body: photo
@@ -224,11 +307,11 @@ async function uploadPhoto(photo) {
       'Expected ' + data.expected + ' · ' + (data.match ? 'Match' : 'Mismatch');
     byId('empty').hidden = true;
     result.hidden = false;
-    statusMessage.textContent = 'New photo classified.';
+    statusMessage.textContent = isDrawing ? 'Drawing classified.' : 'New photo classified.';
   } catch (error) {
-    byId('empty').textContent = 'No result for this photo.';
+    byId('empty').textContent = 'No result for this ' + source + '.';
     statusMessage.textContent = error.message === 'Failed to fetch' ?
-      'Could not reach your computer. Check Wi-Fi and keep the server running.' : error.message;
+      'Could not reach the classifier. Check your connection and try again.' : error.message;
   } finally {
     buttons.forEach(control => control.disabled = false);
   }
